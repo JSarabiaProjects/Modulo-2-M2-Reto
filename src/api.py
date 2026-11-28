@@ -6,6 +6,7 @@ logica de gestor.py. Ver docs/especificacion.md.
 
 import json
 import os
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
@@ -15,7 +16,8 @@ import gestor
 Respuesta = tuple[int, dict[str, Any]]
 
 HOST = "127.0.0.1"
-PUERTO = 8000
+# 8000 y 8080 suelen estar ocupados por otros servidores de desarrollo
+PUERTO = 8888
 # Mismo archivo semilla que usa el menu de consola (raiz del repositorio)
 ARCHIVO_DATOS = os.path.join(os.path.dirname(__file__), "..", "datos_ejemplo.json")
 
@@ -153,12 +155,16 @@ def crear_servidor(host: str = HOST, puerto: int = PUERTO) -> HTTPServer:
     return HTTPServer((host, puerto), ManejadorAPI)
 
 
-def main() -> None:
-    """Carga los datos de ejemplo y deja la API escuchando."""
+def main(argumentos: list[str]) -> None:
+    """Carga los datos de ejemplo y deja la API escuchando.
+
+    Uso: python api.py [puerto]   (por defecto 8888)
+    """
+    puerto = int(argumentos[0]) if argumentos else PUERTO
     if almacen.cargar_datos(ARCHIVO_DATOS):
         print("Datos cargados de", ARCHIVO_DATOS)
-    servidor = crear_servidor()
-    print(f"API escuchando en http://{HOST}:{PUERTO} (Ctrl+C para salir)")
+    servidor = crear_servidor(HOST, puerto)
+    print(f"API escuchando en http://{HOST}:{puerto} (Ctrl+C para salir)")
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:
@@ -168,4 +174,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

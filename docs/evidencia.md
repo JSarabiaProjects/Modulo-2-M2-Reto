@@ -64,7 +64,44 @@ y generó `material_curso/Resumen_Reto_Modulo_2.md`, con pasos y checklist.
 
 ## Bloque 1 – Especificación y contexto
 
-*(pendiente)*
+### 1.1 Elección de la feature
+
+**Prompt:**
+> Me parece bien [la API REST con GET /productos, POST /ventas e idempotencia].
+> Haz el reto no como un profesional del desarrollo, sino utiliza mi perfil: un
+> alumno del curso con un promedio aproximado de 90. Ve trabajándolo y me vas
+> preguntando cualquier cosa que necesites.
+
+**Propuesta de la IA:** una API REST con `http.server` (biblioteca estándar) sobre el
+inventario, que reutiliza `gestor.registrar_venta`. Los edge cases del plan (título
+inválido, fecha pasada, prioridad fuera de rango, idempotencia) se adaptaron al
+dominio de la tienda: código inválido, cantidad fuera de rango o de tipo incorrecto,
+producto inexistente, stock insuficiente e idempotencia.
+
+**Decisiones:**
+- ✅ Acepté `http.server` en lugar de Flask/FastAPI: el proyecto pide solo biblioteca
+  estándar y así no agrego dependencias.
+- ✅ Acepté separar la lógica (`procesar_venta` regresa `(status, cuerpo)`) del
+  manejador HTTP, porque se puede probar sin levantar el servidor.
+- ✅ Solo se guardan para idempotencia las respuestas exitosas (CA12): si una
+  petición falló por falta de stock, tiene sentido poder reintentarla.
+- ❌ Dejé fuera el guardado automático en JSON y la autenticación para no salirme del
+  tiempo del reto (4 horas).
+
+**Resultado:** `docs/especificacion.md` con objetivo, alcance, contrato de la API, 15
+criterios de aceptación, diseño, contexto para la IA y patrón elegido.
+
+### 1.2 Contexto para la IA
+
+- `CLAUDE.md` actualizado en el bloque 0 (reglas, comandos, convenciones de pruebas).
+- Archivos referenciados: `@src/gestor.py`, `@src/almacen.py`, `@tests/conftest.py` y
+  `@docs/especificacion.md`.
+
+### 1.3 Patrón: test-first + incremental
+
+Los criterios de aceptación ya estaban en una tabla, así que cada uno se convierte en
+una prueba antes de escribir el código (ver justificación en la especificación,
+sección 6).
 
 ## Bloque 2 – Generación de código
 

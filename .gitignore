@@ -1,0 +1,34 @@
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Herramientas
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Datos generados al ejecutar la app desde src/
+src/datos_ejemplo.json
+
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Cobertura y mutation testing
+coverage.xml
+*.sqlite
+
+# Material del curso (enunciado, rúbrica y plantilla): no se publica
+material_curso/

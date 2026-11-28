@@ -1,0 +1,6 @@
+# Dependencias de desarrollo (pruebas, cobertura, linter y mutation testing).
+# La aplicación en src/ solo usa la biblioteca estándar de Python.
+pytest>=8.0
+pytest-cov>=5.0
+ruff>=0.6
+cosmic-ray>=8.3

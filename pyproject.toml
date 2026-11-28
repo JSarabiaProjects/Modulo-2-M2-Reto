@@ -1,0 +1,43 @@
+# Configuración de calidad del proyecto
+#
+# Linter:  ruff check src tests      (debe pasar sin errores)
+# Pruebas: pytest --cov              (cobertura mínima 80 %, meta 90 %)
+# Las reglas de ruff vienen del Módulo 1; no se relajan para "hacer pasar" el linter.
+
+[tool.ruff]
+target-version = "py310"
+line-length = 88
+# Las pruebas también se lintean (en el Módulo 1 estaban excluidas).
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # estilo PEP 8 (pycodestyle)
+    "F",        # errores reales: imports y variables sin usar, nombres indefinidos
+    "I",        # orden de imports
+    "N",        # convenciones de nombres PEP 8 (snake_case)
+    "B",        # patrones propensos a bugs (flake8-bugbear)
+    "SIM",      # código que se puede simplificar
+    "UP",       # sintaxis moderna de Python 3.10+
+    "C90",      # complejidad ciclomática (funciones gigantes)
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pep8-naming]
+# API pública que usan los tests (tests/ no se puede modificar):
+# estos dos nombres se conservan aunque no sean snake_case.
+ignore-names = ["agregarProducto", "buscarProducto"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# Cobertura (Módulo 2): pytest --cov
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80

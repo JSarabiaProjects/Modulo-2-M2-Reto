@@ -30,7 +30,11 @@ def servidor(tmp_path):
     api.reiniciar_idempotencia()
 
     srv = api.crear_servidor("127.0.0.1", 0)  # puerto 0 = cualquiera libre
-    hilo = threading.Thread(target=srv.serve_forever, daemon=True)
+    # poll_interval chico: shutdown() espera hasta un "poll" completo (0.5 s
+    # por defecto) y eso hacia lenta la suite (ver evidencia, bloque 4)
+    hilo = threading.Thread(
+        target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     hilo.start()
     host, puerto = srv.server_address[:2]
     yield f"http://{host}:{puerto}"

@@ -60,18 +60,19 @@ def _leer_json(cuerpo: bytes) -> dict[str, Any] | None:
     return datos
 
 
-def _validar_datos_venta(datos: dict[str, Any]) -> Respuesta | None:
-    """Revisa tipos y valores del cuerpo. Regresa el error o None si es valido."""
-    codigo = datos.get("codigo")
-    if not isinstance(codigo, str) or codigo == "":
-        return respuesta_error(
-            400, "codigo_invalido", "el codigo es obligatorio y debe ser texto"
-        )
+def _validar_tipos_venta(datos: dict[str, Any]) -> Respuesta | None:
+    """Revisa solo los TIPOS del cuerpo. Regresa el error o None si son validos.
+
+    Las reglas de valor (codigo vacio, cantidad <= 0, stock) las aplica
+    gestor.registrar_venta, para no duplicar reglas de negocio aqui.
+    """
+    if not isinstance(datos.get("codigo"), str):
+        return respuesta_error(400, "codigo_invalido", "el codigo debe ser texto")
     cantidad = datos.get("cantidad")
     # bool es subclase de int en Python, por eso se descarta aparte
-    if not isinstance(cantidad, int) or isinstance(cantidad, bool) or cantidad <= 0:
+    if not isinstance(cantidad, int) or isinstance(cantidad, bool):
         return respuesta_error(
-            400, "cantidad_invalida", "la cantidad debe ser un entero mayor que 0"
+            400, "cantidad_invalida", "la cantidad debe ser un numero entero"
         )
     cliente = datos.get("cliente", "")
     if not isinstance(cliente, str):
@@ -103,7 +104,7 @@ def procesar_venta(cuerpo: bytes, clave: str | None = None) -> Respuesta:
                 "la Idempotency-Key ya se uso con otros datos",
             )
         return respuesta_guardada
-    error = _validar_datos_venta(datos)
+    error = _validar_tipos_venta(datos)
     if error is not None:
         return error
     venta = gestor.registrar_venta(

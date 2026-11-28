@@ -281,3 +281,60 @@ def test_mismo_cuerpo_con_llaves_en_otro_orden_es_la_misma_peticion(
     # Assert
     assert status == 201
     assert len(gestor.VENTAS) == 1
+
+
+# ---------------------------------------------------------------
+# api.main(): arranque del servidor (sin abrir un puerto real)
+# ---------------------------------------------------------------
+
+
+class ServidorFalso:
+    """Simula el HTTPServer: serve_forever 'recibe' un Ctrl+C."""
+
+    def __init__(self):
+        self.cerrado = False
+
+    def serve_forever(self):
+        raise KeyboardInterrupt
+
+    def server_close(self):
+        self.cerrado = True
+
+
+def test_main_usa_puerto_por_defecto_y_cierra_con_ctrl_c(monkeypatch, capsys):
+    # Arrange
+    falso = ServidorFalso()
+    usados = []
+
+    def crear_falso(host, puerto):
+        usados.append((host, puerto))
+        return falso
+
+    monkeypatch.setattr(api, "crear_servidor", crear_falso)
+
+    # Act
+    api.main([])
+
+    # Assert
+    assert usados == [("127.0.0.1", 8888)]
+    assert falso.cerrado
+    salida = capsys.readouterr().out
+    assert "Datos cargados de" in salida
+    assert "Servidor detenido." in salida
+
+
+def test_main_acepta_puerto_como_argumento(monkeypatch):
+    # Arrange
+    usados = []
+
+    def crear_falso(host, puerto):
+        usados.append(puerto)
+        return ServidorFalso()
+
+    monkeypatch.setattr(api, "crear_servidor", crear_falso)
+
+    # Act
+    api.main(["9000"])
+
+    # Assert
+    assert usados == [9000]

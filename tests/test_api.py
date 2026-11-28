@@ -8,6 +8,14 @@ import api
 import gestor
 
 
+@pytest.fixture(autouse=True)
+def idempotencia_limpia():
+    """Olvida las Idempotency-Key guardadas entre una prueba y otra."""
+    api.reiniciar_idempotencia()
+    yield
+    api.reiniciar_idempotencia()
+
+
 @pytest.fixture
 def inventario_basico():
     """Dos productos: uno con stock suficiente y otro casi agotado."""
@@ -187,3 +195,89 @@ def test_procesar_venta_con_error_no_modifica_nada(inventario_basico):
     # Assert
     assert gestor.INVENTARIO["B002"]["stock"] == stock_antes
     assert gestor.VENTAS == []
+
+
+# ---------------------------------------------------------------
+# POST /ventas: idempotencia
+# ---------------------------------------------------------------
+
+
+def test_misma_clave_y_mismo_cuerpo_no_duplica_la_venta(inventario_basico):
+    # Arrange
+    cuerpo = a_bytes({"codigo": "A001", "cantidad": 2})
+    primera = api.procesar_venta(cuerpo, "clave-1")
+
+    # Act: el cliente reintenta la misma peticion
+    segunda = api.procesar_venta(cuerpo, "clave-1")
+
+    # Assert
+    assert segunda == primera
+    assert len(gestor.VENTAS) == 1
+    assert gestor.INVENTARIO["A001"]["stock"] == 10
+
+
+def test_misma_clave_con_otro_cuerpo_regresa_409(inventario_basico):
+    # Arrange
+    api.procesar_venta(a_bytes({"codigo": "A001", "cantidad": 2}), "clave-1")
+
+    # Act
+    status, respuesta = api.procesar_venta(
+        a_bytes({"codigo": "A001", "cantidad": 5}), "clave-1"
+    )
+
+    # Assert
+    assert_error(status, respuesta, 409, "idempotencia_conflicto")
+    assert len(gestor.VENTAS) == 1
+
+
+def test_claves_distintas_registran_ventas_distintas(inventario_basico):
+    # Arrange
+    cuerpo = a_bytes({"codigo": "A001", "cantidad": 1})
+
+    # Act
+    _, primera = api.procesar_venta(cuerpo, "clave-1")
+    _, segunda = api.procesar_venta(cuerpo, "clave-2")
+
+    # Assert
+    assert primera["venta"]["folio"] == 1
+    assert segunda["venta"]["folio"] == 2
+
+
+def test_sin_clave_cada_peticion_registra_una_venta(inventario_basico):
+    # Arrange
+    cuerpo = a_bytes({"codigo": "A001", "cantidad": 1})
+
+    # Act
+    api.procesar_venta(cuerpo)
+    api.procesar_venta(cuerpo)
+
+    # Assert
+    assert len(gestor.VENTAS) == 2
+
+
+def test_reintento_despues_de_un_error_se_vuelve_a_evaluar(inventario_basico):
+    # Arrange: la primera falla por falta de stock
+    cuerpo = a_bytes({"codigo": "B002", "cantidad": 5})
+    status_1, _ = api.procesar_venta(cuerpo, "clave-1")
+    gestor.actualizar_stock("B002", 10)
+
+    # Act: se reintenta con la misma clave cuando ya hay stock
+    status_2, _ = api.procesar_venta(cuerpo, "clave-1")
+
+    # Assert
+    assert status_1 == 409
+    assert status_2 == 201
+
+
+def test_mismo_cuerpo_con_llaves_en_otro_orden_es_la_misma_peticion(
+    inventario_basico,
+):
+    # Arrange
+    api.procesar_venta(b'{"codigo": "A001", "cantidad": 1}', "clave-1")
+
+    # Act
+    status, _ = api.procesar_venta(b'{"cantidad": 1, "codigo": "A001"}', "clave-1")
+
+    # Assert
+    assert status == 201
+    assert len(gestor.VENTAS) == 1

@@ -19,6 +19,15 @@ ERRORES_GESTOR: dict[str, tuple[int, str]] = {
     "stock insuficiente": (409, "stock_insuficiente"),
 }
 
+# Idempotency-Key -> (datos de la peticion, respuesta exitosa que se dio)
+# Solo se guardan las ventas exitosas para que un error se pueda reintentar.
+RESPUESTAS_POR_CLAVE: dict[str, tuple[dict[str, Any], Respuesta]] = {}
+
+
+def reiniciar_idempotencia() -> None:
+    """Olvida todas las Idempotency-Key guardadas."""
+    RESPUESTAS_POR_CLAVE.clear()
+
 
 def respuesta_error(status: int, codigo: str, mensaje: str) -> Respuesta:
     """Arma una respuesta de error con el formato uniforme de la API."""
@@ -65,12 +74,25 @@ def procesar_venta(cuerpo: bytes, clave: str | None = None) -> Respuesta:
 
     La validacion de tipos se hace aqui; las reglas de negocio (producto
     existente, stock, descuentos, IVA) las sigue aplicando gestor.
+
+    Si llega una `clave` (header Idempotency-Key) que ya se uso con los
+    mismos datos, se regresa la respuesta guardada sin registrar otra venta;
+    si se uso con datos distintos, se responde 409.
     """
     datos = _leer_json(cuerpo)
     if datos is None:
         return respuesta_error(
             400, "json_invalido", "el cuerpo debe ser un objeto JSON"
         )
+    if clave is not None and clave in RESPUESTAS_POR_CLAVE:
+        datos_guardados, respuesta_guardada = RESPUESTAS_POR_CLAVE[clave]
+        if datos_guardados != datos:
+            return respuesta_error(
+                409,
+                "idempotencia_conflicto",
+                "la Idempotency-Key ya se uso con otros datos",
+            )
+        return respuesta_guardada
     error = _validar_datos_venta(datos)
     if error is not None:
         return error
@@ -80,4 +102,7 @@ def procesar_venta(cuerpo: bytes, clave: str | None = None) -> Respuesta:
     if venta is None:
         status, codigo = ERRORES_GESTOR[gestor.ultimo_error]
         return respuesta_error(status, codigo, gestor.ultimo_error)
-    return 201, {"venta": venta}
+    respuesta: Respuesta = (201, {"venta": venta})
+    if clave is not None:
+        RESPUESTAS_POR_CLAVE[clave] = (datos, respuesta)
+    return respuesta

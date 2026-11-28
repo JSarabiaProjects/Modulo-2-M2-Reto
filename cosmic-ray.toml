@@ -3,6 +3,9 @@
 # IMPORTANTE: correrlo con el entorno virtual ACTIVADO, porque test-command
 # usa "pytest" del PATH. En Windows, cosmic-ray no encuentra rutas relativas
 # como ".venv/Scripts/python" (FileNotFoundError, WinError 2).
+# Tambien hay que activar el modo UTF-8 ($env:PYTHONUTF8 = "1" en PowerShell):
+# sin el, cosmic-ray no puede leer la salida de pytest cuando trae acentos y
+# marca como INCOMPETENT mutantes que en realidad si se detectaron.
 #
 #   cosmic-ray baseline cosmic-ray.toml               # las pruebas pasan sin mutar
 #   cosmic-ray init cosmic-ray.toml mutantes.sqlite

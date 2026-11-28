@@ -324,7 +324,166 @@ cr-report mutantes.sqlite
 
 ## Bloque 4 – Debugging y refactorización
 
-*(pendiente)*
+**Prompt base para cada bug** (regla 7 de `CLAUDE.md`):
+> Te paso el stack trace y el comportamiento esperado. **Antes de proponer una
+> solución**, dame tus hipótesis de la causa y cómo comprobar cada una. Después
+> aplicamos el fix, primero con una prueba que reproduzca el bug.
+
+### Bug 1 – El mutation testing daba 0 sobrevivientes falsos
+
+**Síntoma:** 139 mutantes "terminados" en 14 segundos, 0 sobrevivientes, todos
+`INCOMPETENT`.
+
+**Stack trace** (guardado en `mutantes.sqlite` por cosmic-ray):
+```
+File ".venv\Lib\site-packages\cosmic_ray\testing.py", line 62, in run_tests
+    proc = subprocess.Popen(shlex.split(command), ...)
+File "...\Lib\subprocess.py", line 1552, in _execute_child
+    hp, ht, pid, tid = _winapi.CreateProcess(executable, args, ...)
+FileNotFoundError: [WinError 2] El sistema no puede encontrar el archivo especificado
+```
+
+**Hipótesis de la IA y comprobación:**
+
+| # | Hipótesis | Cómo se comprobó | Resultado |
+|---|---|---|---|
+| 1 | `CreateProcess` de Windows no resuelve rutas relativas con `/` (`.venv/Scripts/python`) | `subprocess.run(shlex.split(...))` con esa ruta, con y sin `.exe` | ✅ Confirmada: `WinError 2` en ambos casos |
+| 2 | Usar backslashes (`.venv\Scripts\python.exe`) | Misma prueba | ❌ `shlex.split` (modo POSIX) se come los `\`: queda `.venvScriptspython.exe` |
+| 3 | Usar `python` a secas | Misma prueba | ❌ Funciona, pero abre el Python **del sistema**, no el del venv |
+| 4 | Usar `pytest` con el venv al inicio del PATH (venv activado) | Misma prueba | ✅ Corre las pruebas del venv |
+
+**Fix:** `test-command = "pytest ..."` en `cosmic-ray.toml`, con la instrucción de
+correrlo con el venv activado. Además uso `cosmic-ray baseline` para verificar que las
+pruebas corren **antes** de mutar.
+
+**Bug relacionado (1b):** en la siguiente corrida quedaron 5 `INCOMPETENT` con
+`UnicodeDecodeError: 'utf-8' codec can't decode byte 0xf3`. La hipótesis era que pytest
+escribía en cp1252 (la codificación de Windows) y cosmic-ray esperaba UTF-8. El byte
+`0xf3` es la "ó" de "Jabón" en cp1252. Con `PYTHONUTF8=1` los 5 pasaron a `KILLED`.
+
+### Bug 2 – Puerto ocupado: error que dice "permisos"
+
+**Síntoma:** con el puerto ocupado, la API terminaba con este stack trace:
+```
+File "src\api.py", line 153, in crear_servidor
+    return HTTPServer((host, puerto), ManejadorAPI)
+File "...\Lib\socketserver.py", line 478, in server_bind
+    self.socket.bind(self.server_address)
+PermissionError: [WinError 10013] Intento de acceso a un socket no permitido por sus permisos de acceso
+```
+**Comportamiento esperado:** un mensaje que diga qué pasó y cómo seguir.
+
+**Hipótesis:**
+1. Windows reporta un puerto ocupado (cuando el otro programa lo abrió en modo
+   exclusivo) como `WSAEACCES` (10013) y no como `EADDRINUSE` (10048). **Comprobada**
+   reproduciéndolo: un socket escuchando en 8899 + `crear_servidor(8899)` da 10013.
+2. También da 10013 si el puerto está **reservado** por Windows (Hyper-V/WSL), así
+   que el mensaje debe mencionar los dos casos.
+3. En Linux/Mac el mismo caso es `OSError: [Errno 98] Address already in use`, así que
+   conviene capturar `OSError` (la clase base) y no solo `PermissionError`.
+
+**Fix (test-first):**
+1. Prueba `test_main_con_puerto_ocupado_muestra_mensaje_claro`: abre un socket real
+   en un puerto libre y luego llama `api.main([ese_puerto])`. **Falló** con el
+   `PermissionError` de arriba.
+2. Prueba `test_main_con_puerto_no_numerico_muestra_mensaje_claro`. **Falló** con
+   `ValueError: invalid literal for int()`. Este caso lo encontré al pensar en edge
+   cases del mismo bug.
+3. `main()` ahora captura `OSError` y `ValueError`, imprime en stderr y sale con
+   código 1:
+```
+No se pudo usar el puerto 8899: esta ocupado o reservado ([WinError 10013] ...).
+Prueba con otro, por ejemplo: python api.py 9000
+```
+**Validación:** 88/88 pruebas ✅ y prueba manual con un subproceso real (exit code 1).
+
+### Bug 3 – La suite tardaba 5.6 s (antes 0.2 s)
+
+**Medición** con `pytest --durations=8`:
+```
+0.51s teardown tests/test_api_integracion.py::test_post_sin_cuerpo_regresa_400
+0.51s teardown tests/test_api_integracion.py::test_flujo_completo_venta_idempotente_y_reporte
+0.51s teardown ...   (las 10 pruebas de integración, todas ~0.5 s en el teardown)
+```
+
+**Hipótesis:**
+1. `serve_forever()` revisa cada `poll_interval = 0.5 s` si debe apagarse, así que
+   `shutdown()` espera hasta medio segundo. ← coincide con el 0.5 s exacto
+2. Conexiones keep-alive que se cierran por timeout. Poco probable: `http.server` usa
+   HTTP/1.0 y cierra cada conexión.
+3. El log de cada petición a stderr. Descartada: eso afectaría al *call*, no al
+   *teardown*.
+
+**Comprobación de la hipótesis 1:**
+```
+poll_interval=0.5   -> shutdown tardo 313 ms
+poll_interval=0.05  -> shutdown tardo 48 ms
+poll_interval=0.01  -> shutdown tardo 14 ms
+```
+**Fix:** el fixture `servidor` usa `poll_interval=0.01`. No cambié el código de la API:
+en producción no importa esperar medio segundo al dar Ctrl+C.
+**Resultado:** suite de **5.6 s → 0.6 s**. El mutation testing también bajó de ~6 a
+~4.5 minutos.
+
+### Refactorización 1 – Validación duplicada (detectada por mutation testing)
+
+**Code smell:** `api.py` revisaba código vacío y cantidad ≤ 0, y
+`gestor.registrar_venta` también. Por eso las entradas `"codigo vacio"` y
+`"cantidad invalida"` de `ERRORES_GESTOR` nunca se usaban, y los mutantes que las
+cambiaban sobrevivían (9 mutantes).
+
+**Opciones que planteó la IA:**
+- A) Borrar esas entradas del diccionario. Si `gestor` cambia, la API truena con
+  `KeyError`.
+- B) **Que la API valide solo tipos** y deje las reglas de valor a `gestor` (una sola
+  fuente de verdad). ← elegida
+
+**Cambio:** `_validar_datos_venta` → `_validar_tipos_venta`, sin las condiciones
+`codigo == ""` ni `cantidad <= 0`.
+
+**Red de seguridad:** las 88 pruebas pasaron **sin modificar ninguna**, incluidas las
+parametrizadas de código vacío y cantidad `0`/`-1`. La API responde el mismo status y el
+mismo código de error; ahora la decisión la toma `gestor`.
+
+### Refactorización 2 – Ordenamiento de burbuja en `mas_vendidos`
+
+**Code smell:** venía del Módulo 1 con un `# TODO: algun dia usar sorted`: doble ciclo
+manual, más difícil de leer y O(n²).
+
+**Riesgo:** los empates. La burbuja solo intercambia si el de la derecha es *mayor*, así
+que los empatados conservan su orden de aparición. Para cuidar eso, en el bloque 3 ya
+había agregado `test_mas_vendidos_empate_conserva_el_orden_de_aparicion`.
+
+**Cambio:**
+```python
+ranking = sorted(
+    unidades_por_codigo.items(), key=lambda par: par[1], reverse=True
+)
+```
+`sorted` es estable aun con `reverse=True`. También simplifiqué la acumulación con
+`dict.get(codigo, 0)`.
+
+**¿La red de seguridad sí protege?** Probé a propósito una variante incorrecta que
+parecía razonable, `key=lambda par: (par[1], par[0])`, y la prueba falló:
+```
+E       AssertionError: assert [('B', 2), ('A', 2)] == [('A', 2), ('B', 2)]
+1 failed, 3 passed
+```
+Regresé la versión correcta: 88/88 ✅.
+
+### Resultados del bloque 4
+
+| Métrica | Antes del bloque | Después |
+|---|---|---|
+| Pruebas | 86 | **88** (todas pasan) |
+| Tiempo de la suite | 5.6 s | **0.6 s** |
+| Cobertura | 98.97 % | **98.96 %** (se mantiene) |
+| Mutation score `api.py` | 87.7 % (93/106) | **92.9 % (91/98)** |
+| Sobrevivientes | 13 | **7**, todos equivalentes o del bloque `__main__` |
+| ruff | 0 errores | 0 errores |
+
+Mejoras: mensajes de error entendibles (estabilidad), una sola fuente de verdad para
+las reglas de negocio (mantenibilidad) y un reporte más legible (claridad).
 
 ## Bloque 5 – Documentación
 

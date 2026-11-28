@@ -5,11 +5,19 @@ logica de gestor.py. Ver docs/especificacion.md.
 """
 
 import json
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
+import almacen
 import gestor
 
 Respuesta = tuple[int, dict[str, Any]]
+
+HOST = "127.0.0.1"
+PUERTO = 8000
+# Mismo archivo semilla que usa el menu de consola (raiz del repositorio)
+ARCHIVO_DATOS = os.path.join(os.path.dirname(__file__), "..", "datos_ejemplo.json")
 
 # Traduccion de los mensajes de gestor.ultimo_error a (status HTTP, codigo)
 ERRORES_GESTOR: dict[str, tuple[int, str]] = {
@@ -106,3 +114,58 @@ def procesar_venta(cuerpo: bytes, clave: str | None = None) -> Respuesta:
     if clave is not None:
         RESPUESTAS_POR_CLAVE[clave] = (datos, respuesta)
     return respuesta
+
+
+class ManejadorAPI(BaseHTTPRequestHandler):
+    """Traduce las peticiones HTTP a las funciones de este modulo."""
+
+    def do_GET(self) -> None:  # noqa: N802 (nombre que exige http.server)
+        if self.path == "/productos":
+            self._responder(*listar_productos())
+        else:
+            self._responder(*_ruta_no_encontrada())
+
+    def do_POST(self) -> None:  # noqa: N802 (nombre que exige http.server)
+        if self.path != "/ventas":
+            self._responder(*_ruta_no_encontrada())
+            return
+        largo = int(self.headers.get("Content-Length", 0))
+        cuerpo = self.rfile.read(largo)
+        clave = self.headers.get("Idempotency-Key")
+        self._responder(*procesar_venta(cuerpo, clave))
+
+    def _responder(self, status: int, cuerpo: dict[str, Any]) -> None:
+        """Manda la respuesta como JSON en UTF-8."""
+        datos = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(datos)))
+        self.end_headers()
+        self.wfile.write(datos)
+
+
+def _ruta_no_encontrada() -> Respuesta:
+    return respuesta_error(404, "ruta_no_encontrada", "la ruta no existe")
+
+
+def crear_servidor(host: str = HOST, puerto: int = PUERTO) -> HTTPServer:
+    """Crea el servidor HTTP (no lo arranca). Puerto 0 = uno libre."""
+    return HTTPServer((host, puerto), ManejadorAPI)
+
+
+def main() -> None:
+    """Carga los datos de ejemplo y deja la API escuchando."""
+    if almacen.cargar_datos(ARCHIVO_DATOS):
+        print("Datos cargados de", ARCHIVO_DATOS)
+    servidor = crear_servidor()
+    print(f"API escuchando en http://{HOST}:{PUERTO} (Ctrl+C para salir)")
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        print("\nServidor detenido.")
+    finally:
+        servidor.server_close()
+
+
+if __name__ == "__main__":
+    main()

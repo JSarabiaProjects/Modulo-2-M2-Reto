@@ -42,3 +42,148 @@ def test_listar_productos_inventario_vacio_regresa_lista_vacia():
     # Assert
     assert status == 200
     assert cuerpo == {"productos": []}
+
+
+# ---------------------------------------------------------------
+# POST /ventas: caso exitoso
+# ---------------------------------------------------------------
+
+
+def test_procesar_venta_valida_regresa_201_y_descuenta_stock(inventario_basico):
+    # Arrange
+    cuerpo = a_bytes({"codigo": "A001", "cantidad": 3})
+
+    # Act
+    status, respuesta = api.procesar_venta(cuerpo)
+
+    # Assert
+    assert status == 201
+    venta = respuesta["venta"]
+    assert venta["folio"] == 1
+    assert venta["total"] == 611.61
+    assert gestor.INVENTARIO["A001"]["stock"] == 9
+    assert len(gestor.VENTAS) == 1
+
+
+def test_procesar_venta_cliente_vip_aplica_descuento_vip(inventario_basico):
+    # Arrange: subtotal 555 -> 5 % volumen + 2 % VIP = 38.85 de descuento
+    cuerpo = a_bytes({"codigo": "A001", "cantidad": 3, "cliente": "VIP-Juan"})
+
+    # Act
+    status, respuesta = api.procesar_venta(cuerpo)
+
+    # Assert
+    assert status == 201
+    assert respuesta["venta"]["descuento"] == 38.85
+    assert respuesta["venta"]["cliente"] == "VIP-Juan"
+
+
+# ---------------------------------------------------------------
+# POST /ventas: validaciones (edge cases)
+# ---------------------------------------------------------------
+
+
+def assert_error(status, respuesta, status_esperado, codigo_esperado):
+    """Revisa el status y el formato uniforme de error."""
+    assert status == status_esperado
+    assert respuesta["error"]["codigo"] == codigo_esperado
+    assert respuesta["error"]["mensaje"]
+
+
+@pytest.mark.parametrize(
+    "cuerpo",
+    [b"esto no es json", b"", b"[1, 2, 3]", b'"texto"', b"\xff\xfe"],
+    ids=["texto", "vacio", "lista", "cadena", "no_utf8"],
+)
+def test_procesar_venta_json_invalido_regresa_400(inventario_basico, cuerpo):
+    # Act
+    status, respuesta = api.procesar_venta(cuerpo)
+
+    # Assert
+    assert_error(status, respuesta, 400, "json_invalido")
+
+
+@pytest.mark.parametrize(
+    "datos",
+    [{"cantidad": 1}, {"codigo": "", "cantidad": 1}, {"codigo": 123, "cantidad": 1},
+     {"codigo": None, "cantidad": 1}],
+    ids=["falta", "vacio", "numero", "none"],
+)
+def test_procesar_venta_codigo_invalido_regresa_400(inventario_basico, datos):
+    # Act
+    status, respuesta = api.procesar_venta(a_bytes(datos))
+
+    # Assert
+    assert_error(status, respuesta, 400, "codigo_invalido")
+
+
+@pytest.mark.parametrize(
+    "cantidad",
+    [0, -1, 2.5, "3", True, None],
+    ids=["cero", "negativa", "decimal", "texto", "booleano", "none"],
+)
+def test_procesar_venta_cantidad_invalida_regresa_400(inventario_basico, cantidad):
+    # Arrange
+    cuerpo = a_bytes({"codigo": "A001", "cantidad": cantidad})
+
+    # Act
+    status, respuesta = api.procesar_venta(cuerpo)
+
+    # Assert
+    assert_error(status, respuesta, 400, "cantidad_invalida")
+
+
+def test_procesar_venta_sin_cantidad_regresa_400(inventario_basico):
+    # Act
+    status, respuesta = api.procesar_venta(a_bytes({"codigo": "A001"}))
+
+    # Assert
+    assert_error(status, respuesta, 400, "cantidad_invalida")
+
+
+def test_procesar_venta_cliente_no_texto_regresa_400(inventario_basico):
+    # Arrange
+    cuerpo = a_bytes({"codigo": "A001", "cantidad": 1, "cliente": 99})
+
+    # Act
+    status, respuesta = api.procesar_venta(cuerpo)
+
+    # Assert
+    assert_error(status, respuesta, 400, "cliente_invalido")
+
+
+def test_procesar_venta_producto_inexistente_regresa_404(inventario_basico):
+    # Act
+    status, respuesta = api.procesar_venta(a_bytes({"codigo": "Z999", "cantidad": 1}))
+
+    # Assert
+    assert_error(status, respuesta, 404, "producto_no_existe")
+
+
+def test_procesar_venta_stock_insuficiente_regresa_409(inventario_basico):
+    # Act: B002 solo tiene 2 unidades
+    status, respuesta = api.procesar_venta(a_bytes({"codigo": "B002", "cantidad": 3}))
+
+    # Assert
+    assert_error(status, respuesta, 409, "stock_insuficiente")
+
+
+def test_procesar_venta_cantidad_igual_al_stock_si_procede(inventario_basico):
+    # Act: limite exacto, se vende todo el stock
+    status, _ = api.procesar_venta(a_bytes({"codigo": "B002", "cantidad": 2}))
+
+    # Assert
+    assert status == 201
+    assert gestor.INVENTARIO["B002"]["stock"] == 0
+
+
+def test_procesar_venta_con_error_no_modifica_nada(inventario_basico):
+    # Arrange
+    stock_antes = gestor.INVENTARIO["B002"]["stock"]
+
+    # Act
+    api.procesar_venta(a_bytes({"codigo": "B002", "cantidad": 50}))
+
+    # Assert
+    assert gestor.INVENTARIO["B002"]["stock"] == stock_antes
+    assert gestor.VENTAS == []

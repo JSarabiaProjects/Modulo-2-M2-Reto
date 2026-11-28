@@ -51,19 +51,15 @@ def mas_vendidos(n: int = 3) -> list[tuple[str, int]]:
     unidades_por_codigo: dict[str, int] = {}
     for venta in gestor.VENTAS:
         codigo = venta["codigo"]
-        if codigo in unidades_por_codigo:
-            unidades_por_codigo[codigo] = (
-                unidades_por_codigo[codigo] + venta["cantidad"]
-            )
-        else:
-            unidades_por_codigo[codigo] = venta["cantidad"]
-    ranking = list(unidades_por_codigo.items())
-    # ordenamiento de burbuja (TODO: algun dia usar sorted)
-    for i in range(len(ranking)):
-        for j in range(0, len(ranking) - i - 1):
-            if ranking[j][1] < ranking[j + 1][1]:
-                ranking[j], ranking[j + 1] = ranking[j + 1], ranking[j]
-    return ranking[0:n]
+        unidades_por_codigo[codigo] = (
+            unidades_por_codigo.get(codigo, 0) + venta["cantidad"]
+        )
+    # sorted es estable (aun con reverse=True): en un empate se conserva el
+    # orden en que aparecio cada producto, igual que la burbuja de antes
+    ranking = sorted(
+        unidades_por_codigo.items(), key=lambda par: par[1], reverse=True
+    )
+    return ranking[:n]
 
 
 def resumen_ventas() -> str:

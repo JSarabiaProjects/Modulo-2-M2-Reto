@@ -1,0 +1,25 @@
+# Mutation testing de la API con cosmic-ray (funciona en Windows).
+#
+# IMPORTANTE: correrlo con el entorno virtual ACTIVADO, porque test-command
+# usa "pytest" del PATH. En Windows, cosmic-ray no encuentra rutas relativas
+# como ".venv/Scripts/python" (FileNotFoundError, WinError 2).
+#
+#   cosmic-ray baseline cosmic-ray.toml               # las pruebas pasan sin mutar
+#   cosmic-ray init cosmic-ray.toml mutantes.sqlite
+#   cr-filter-operators mutantes.sqlite cosmic-ray.toml
+#   cosmic-ray exec cosmic-ray.toml mutantes.sqlite
+#   cr-report mutantes.sqlite
+[cosmic-ray]
+module-path = "src/api.py"
+timeout = 60.0
+excluded-modules = []
+test-command = "pytest -x -q -p no:cacheprovider tests/test_api.py tests/test_api_integracion.py"
+
+[cosmic-ray.distributor]
+name = "local"
+
+# Mutantes equivalentes: en api.py el operador | solo aparece en type hints
+# (str | None), que Python no evalua al ejecutar. Ninguna prueba podria
+# detectarlos, asi que se excluyen del conteo.
+[cosmic-ray.filters.operators-filter]
+exclude-operators = ["core/ReplaceBinaryOperator_BitOr_.*"]

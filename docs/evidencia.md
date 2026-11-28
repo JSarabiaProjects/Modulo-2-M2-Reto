@@ -191,7 +191,136 @@ GET  /productos                         -> stock A001 = 9 (se descontó una sola
 
 ## Bloque 3 – Tests y cobertura
 
-*(pendiente)*
+**Prompt:**
+> Procede con el bloque 3: sube la cobertura arriba del 90 % probando `main.py` con
+> `monkeypatch` para simular `input()`, prueba `api.main()` y corre mutation testing
+> sobre `api.py`. Usa AAA y no cambies las 20 pruebas originales.
+
+### 3.1 Organización de la suite
+
+| Archivo | Tipo | Pruebas | Qué cubre |
+|---|---|---|---|
+| `test_gestor.py`, `test_almacen.py`, `test_reportes.py` | Unitarias (originales del Módulo 1) | 20 | Reglas de negocio existentes, sin cambios |
+| `test_api.py` | Unitarias | 33 | `listar_productos`, `procesar_venta` (validaciones, idempotencia), `api.main()` |
+| `test_api_integracion.py` | **Integración** | 10 | Servidor HTTP real + `gestor` + `almacen` |
+| `test_main.py` | Unitarias + flujo | 13 | Menú de consola con `input()` simulado |
+| `test_complementarias.py` | Unitarias (edge cases) | 10 | Huecos de los módulos originales |
+| **Total** | | **86** | |
+
+*(Cada caso de `parametrize` cuenta como una prueba. Los números salen de
+`pytest --collect-only`.)*
+
+### 3.2 Técnicas usadas
+
+- **Arrange–Act–Assert** con comentarios en todas las pruebas nuevas.
+- **Fixtures:** `inventario_basico`, `idempotencia_limpia` (autouse), `teclado`
+  (programa las respuestas de `input()`), `archivo_temporal` (usa `tmp_path` para no
+  tocar `datos_ejemplo.json`) y `servidor` (setup/teardown del servidor HTTP).
+- **Mocks / dobles de prueba:**
+  - `monkeypatch.setattr("builtins.input", ...)` para el menú.
+  - `ServidorFalso` sustituye a `HTTPServer` para probar `api.main()` sin abrir un
+    puerto: su `serve_forever` lanza `KeyboardInterrupt` como si fuera Ctrl+C.
+- **Parametrize** para los edge cases: 5 tipos de JSON inválido, 4 de código
+  inválido y 6 de cantidad inválida (`0`, `-1`, `2.5`, `"3"`, `True`, `None`).
+- **Integración:** el servidor se levanta en el **puerto 0** (el sistema operativo
+  escoge uno libre). Así no choca con otros servicios, que fue justo el problema que
+  tuve en la prueba manual.
+
+### 3.3 Edge cases cubiertos
+
+| Edge case | Prueba |
+|---|---|
+| JSON vacío, mal formado, lista, cadena, bytes no UTF-8 | `test_procesar_venta_json_invalido_regresa_400` |
+| Cantidad `True` (bool es subclase de int) | `test_procesar_venta_cantidad_invalida_regresa_400[booleano]` |
+| Vender exactamente todo el stock (límite) | `test_procesar_venta_cantidad_igual_al_stock_si_procede` |
+| Un error no deja cambios a medias | `test_procesar_venta_con_error_no_modifica_nada` |
+| Misma clave + mismo cuerpo / otro cuerpo / llaves en otro orden | pruebas de idempotencia |
+| Reintento después de un error | `test_reintento_despues_de_un_error_se_vuelve_a_evaluar` |
+| Usuario escribe texto donde va un número | `test_pedir_numero_reintenta_hasta_recibir_un_numero` |
+| Empate en más vendidos (orden estable) | `test_mas_vendidos_empate_conserva_el_orden_de_aparicion` |
+
+### 3.4 Resultados de cobertura
+
+Comando: `pytest --cov --cov-report=term-missing` (líneas + ramas, mínimo 80 %
+configurado en `pyproject.toml`).
+
+| Módulo | Antes (bloque 0) | Después |
+|---|---|---|
+| `almacen.py` | 89 % | **100 %** |
+| `gestor.py` | 91 % | **100 %** |
+| `reportes.py` | 81 % | **100 %** |
+| `main.py` | 0 % | **98 %** |
+| `api.py` (nuevo) | – | **98 %** |
+| **Total** | **63 %** | **98.97 %** |
+
+```
+Name              Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------
+src\almacen.py       26      0      2      0   100%
+src\api.py           95      1     28      2    98%   164->166, 177
+src\gestor.py       116      0     40      0   100%
+src\main.py          80      1     22      1    98%   141
+src\reportes.py      55      0     22      0   100%
+-------------------------------------------------------------
+TOTAL               372      2    114      3    99%
+Required test coverage of 80.0% reached. Total coverage: 98.97%
+83 passed
+```
+
+Lo que queda sin cubrir son las líneas `if __name__ == "__main__":` de `api.py` y
+`main.py`, que solo corren al ejecutar el archivo directamente. Decidí no forzar
+pruebas para eso.
+
+### 3.5 Mutation testing (cosmic-ray sobre `api.py`)
+
+Configuración en `cosmic-ray.toml`. Cada mutante cambia algo pequeño del código
+(`400` → `401`, `==` → `<`, `False` → `True`...) y se corren las pruebas de la API. Si
+alguna falla, el mutante "muere", y eso es bueno: las pruebas detectaron el cambio.
+
+Hice **tres corridas**. Las dos primeras tuvieron problemas que tuve que investigar:
+
+| Corrida | Resultado | Qué pasó |
+|---|---|---|
+| 1 | 139 mutantes, **0 sobrevivientes en 14 segundos** | Sospechoso. Todos salieron `INCOMPETENT`: cosmic-ray no encontraba `.venv/Scripts/python` (`FileNotFoundError: [WinError 2]`), así que **nunca corrió las pruebas**. Ver bloque 4, bug 1. |
+| 2 (corregida) | 86 muertos, **48 sobrevivientes**, 5 incompetentes | El primer resultado real. 33 de los 48 eran mutantes equivalentes en type hints |
+| 2b (+3 pruebas, filtro) | 89 muertos, 12 sobrevivientes, 5 incompetentes | Los incompetentes eran mutantes que **sí** se detectaban, pero cosmic-ray tronaba al leer la salida de pytest (acentos en cp1252) |
+| **3 (final del bloque)** | **93 muertos, 13 sobrevivientes, 0 incompetentes, 33 excluidos** | Corrida con `PYTHONUTF8=1` |
+
+**Mutation score final del bloque 3: 93 / 106 = 87.7 %** (sin contar los 33
+equivalentes excluidos).
+
+**Lección:** una cobertura de 99 % no significa que las pruebas detecten errores. La
+segunda corrida mostró que la mitad de los mutantes "útiles" no se detectaban, y la
+primera dio un falso 100 % que habría reportado si no reviso el detalle.
+
+#### Análisis de los sobrevivientes y qué hice con cada grupo
+
+| Grupo | Líneas | Mutantes | Acción |
+|---|---|---|---|
+| Equivalentes: `str \| None` → `str + None`, etc. Python 3.14 no evalúa las anotaciones al ejecutar | 52, 63, 82 | 33 | **Excluidos** con `exclude-operators` en `cosmic-ray.toml` (decisión documentada) |
+| Ruta `/ventas/1` tratada como `/ventas` (`!=` → `<`) | 131 | 1 | ✅ **Nueva prueba** `test_post_a_subruta_de_ventas_regresa_404` |
+| POST sin header `Content-Length` (default `0` → `1`/`-1`) | 134 | 2 | ✅ **Nueva prueba** `test_post_sin_content_length_se_trata_como_cuerpo_vacio` (con `http.client`) |
+| Acentos escapados (`ensure_ascii=False` → `True`) | 141 | 1 | ✅ **Nueva prueba** `test_respuesta_manda_acentos_en_utf8` |
+| **Validación duplicada**: `api.py` revisa código y cantidad, y `gestor` lo vuelve a revisar, así que las entradas `"codigo vacio"` y `"cantidad invalida"` de `ERRORES_GESTOR` **nunca se usan** | 26, 28, 66, 72 | 9 | ⏭️ **Code smell** → se refactoriza en el bloque 4 |
+| `if __name__ == "__main__"` y `argumentos[0]` → `[-1]` (con un solo argumento da lo mismo) | 163, 176, 177 | 4 | Aceptados: no se prueban por diseño o son equivalentes |
+
+Comandos (con el entorno activado):
+```powershell
+$env:PYTHONUTF8 = "1"
+cosmic-ray init cosmic-ray.toml mutantes.sqlite
+cr-filter-operators mutantes.sqlite cosmic-ray.toml
+cosmic-ray exec cosmic-ray.toml mutantes.sqlite
+cr-report mutantes.sqlite
+```
+
+### 3.6 Resumen del bloque
+
+- 20 → **86 pruebas**, todas pasan. ruff sin errores.
+- Cobertura **63 % → 98.97 %** (líneas + ramas).
+- Mutation score de `api.py`: **87.7 %**.
+- Pendientes para el bloque 4: la validación duplicada que encontró el mutation
+  testing, la lentitud de la suite (~5.7 s) y el error confuso cuando el puerto está
+  ocupado.
 
 ## Bloque 4 – Debugging y refactorización
 

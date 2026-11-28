@@ -4,6 +4,7 @@ Se levanta el servidor en un hilo, en un puerto libre que elige el sistema
 operativo, y se le hacen peticiones reales con urllib.
 """
 
+import http.client
 import json
 import threading
 import urllib.error
@@ -116,3 +117,47 @@ def test_ruta_desconocida_regresa_404(servidor, metodo, ruta):
     # Assert
     assert status == 404
     assert cuerpo["error"]["codigo"] == "ruta_no_encontrada"
+
+
+# ---------------------------------------------------------------
+# Agregadas despues del mutation testing (mutantes que sobrevivian)
+# ---------------------------------------------------------------
+
+
+def test_post_a_subruta_de_ventas_regresa_404(servidor):
+    # Act: "/ventas/1" no es "/ventas" aunque empiece igual
+    status, _, cuerpo = peticion(f"{servidor}/ventas/1", "POST", {})
+
+    # Assert
+    assert status == 404
+    assert cuerpo["error"]["codigo"] == "ruta_no_encontrada"
+
+
+def test_post_sin_content_length_se_trata_como_cuerpo_vacio(servidor):
+    # Arrange: http.client permite mandar la peticion sin ese header
+    host, puerto = servidor.removeprefix("http://").split(":")
+    conexion = http.client.HTTPConnection(host, int(puerto), timeout=5)
+
+    # Act
+    conexion.putrequest("POST", "/ventas")
+    conexion.endheaders()
+    respuesta = conexion.getresponse()
+    cuerpo = json.loads(respuesta.read())
+    conexion.close()
+
+    # Assert
+    assert respuesta.status == 400
+    assert cuerpo["error"]["codigo"] == "json_invalido"
+
+
+def test_respuesta_manda_acentos_en_utf8(servidor):
+    # Arrange
+    gestor.agregarProducto("C001", "Jabón", 21.0, 5)
+
+    # Act: se lee el cuerpo crudo, sin json.loads
+    with urllib.request.urlopen(f"{servidor}/productos", timeout=5) as resp:
+        crudo = resp.read()
+
+    # Assert
+    assert "Jabón".encode() in crudo
+    assert rb"\u00f3" not in crudo  # asi se veria con ensure_ascii=True

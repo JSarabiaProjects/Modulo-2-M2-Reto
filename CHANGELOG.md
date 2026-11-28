@@ -7,6 +7,15 @@ proyecto usa [versionado semántico](https://semver.org/lang/es/).
 ## [Sin publicar]
 
 ### Agregado
+- **API REST** (`src/api.py`) con `http.server`: `GET /productos` y `POST /ventas`,
+  validación del cuerpo JSON, errores uniformes (400/404/409) e idempotencia con el
+  header `Idempotency-Key`. Puerto 8888 por defecto, configurable:
+  `python api.py [puerto]`.
+- Pruebas: `test_api.py` (unitarias), `test_api_integracion.py` (servidor real),
+  `test_main.py` (menú con `input()` simulado) y `test_complementarias.py`. Son 86
+  pruebas y la cobertura subió de 63 % a 99 %.
+- Mutation testing con cosmic-ray (`cosmic-ray.toml`): score de 87.7 % en `api.py`.
+- `docs/especificacion.md` con los criterios de aceptación de la API.
 - `requirements-dev.txt` con pytest-cov y cosmic-ray para cobertura y mutation
   testing.
 - Configuración de coverage en `pyproject.toml` (ramas incluidas, mínimo 80 %).

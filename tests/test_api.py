@@ -1,6 +1,7 @@
 """Pruebas unitarias de la API REST (funciones de api.py, sin servidor)."""
 
 import json
+import socket
 
 import pytest
 
@@ -338,3 +339,37 @@ def test_main_acepta_puerto_como_argumento(monkeypatch):
 
     # Assert
     assert usados == [9000]
+
+
+# ---------------------------------------------------------------
+# Bug: puerto ocupado (bloque 4). Antes salia un PermissionError crudo.
+# ---------------------------------------------------------------
+
+
+def test_main_con_puerto_ocupado_muestra_mensaje_claro(capsys):
+    # Arrange: otro "programa" ya escucha en un puerto que elige el sistema
+    otro = socket.socket()
+    otro.bind(("127.0.0.1", 0))
+    otro.listen()
+    puerto_ocupado = otro.getsockname()[1]
+
+    # Act
+    with pytest.raises(SystemExit) as salida:
+        api.main([str(puerto_ocupado)])
+    otro.close()
+
+    # Assert
+    assert salida.value.code == 1
+    mensaje = capsys.readouterr().err
+    assert f"No se pudo usar el puerto {puerto_ocupado}" in mensaje
+    assert "python api.py" in mensaje  # sugiere como usar otro puerto
+
+
+def test_main_con_puerto_no_numerico_muestra_mensaje_claro(capsys):
+    # Act
+    with pytest.raises(SystemExit) as salida:
+        api.main(["ocho mil"])
+
+    # Assert
+    assert salida.value.code == 1
+    assert "El puerto debe ser un numero" in capsys.readouterr().err

@@ -159,11 +159,27 @@ def main(argumentos: list[str]) -> None:
     """Carga los datos de ejemplo y deja la API escuchando.
 
     Uso: python api.py [puerto]   (por defecto 8888)
+    Si el puerto no es valido o no se puede abrir, termina con codigo 1.
     """
-    puerto = int(argumentos[0]) if argumentos else PUERTO
+    try:
+        puerto = int(argumentos[0]) if argumentos else PUERTO
+    except ValueError:
+        print(f"El puerto debe ser un numero: {argumentos[0]!r}", file=sys.stderr)
+        sys.exit(1)
     if almacen.cargar_datos(ARCHIVO_DATOS):
         print("Datos cargados de", ARCHIVO_DATOS)
-    servidor = crear_servidor(HOST, puerto)
+    try:
+        servidor = crear_servidor(HOST, puerto)
+    except OSError as error:
+        # En Windows un puerto ocupado (o reservado por el sistema) da
+        # PermissionError [WinError 10013]; en Linux/Mac, "Address already
+        # in use". Ambos heredan de OSError.
+        print(
+            f"No se pudo usar el puerto {puerto}: esta ocupado o reservado "
+            f"({error}).\nPrueba con otro, por ejemplo: python api.py 9000",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     print(f"API escuchando en http://{HOST}:{puerto} (Ctrl+C para salir)")
     try:
         servidor.serve_forever()
